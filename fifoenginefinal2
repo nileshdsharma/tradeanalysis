@@ -1,0 +1,82 @@
+import pandas as pd
+
+def clean_fifo_blocks(fifo_full_matched, output_file):
+
+    # ----------------------------
+    # Load data
+    # ----------------------------
+    df = pd.read_excel(fifo_full_matched, engine="openpyxl")
+
+    # ----------------------------
+    # Standardize column names
+    # (safe + avoids KeyErrors)
+    # ----------------------------
+    df.columns = (
+        df.columns
+        .str.strip()
+        .str.lower()
+        .str.replace(" ", "_")
+    )
+
+    print("COLUMNS FOUND:", df.columns.tolist())
+
+    # ----------------------------
+    # Ensure correct types
+    # ----------------------------
+    df["qty"] = pd.to_numeric(df["qty"], errors="coerce")
+    df["buy_price"] = pd.to_numeric(df["buy_price"], errors="coerce")
+    df["sell_price"] = pd.to_numeric(df["sell_price"], errors="coerce")
+    df["pnl"] = pd.to_numeric(df["pnl"], errors="coerce")
+
+    # ----------------------------
+    # Ensure datetime
+    # ----------------------------
+    df["entry_time"] = pd.to_datetime(df["entry_time"])
+    df["exit_time"] = pd.to_datetime(df["exit_time"])
+
+    # ----------------------------
+    # FINAL AGGREGATION (SAFE + CORRECT)
+    # ----------------------------
+    def agg_block(x):
+
+        return pd.Series({
+            "qty": x["qty"].sum(),
+
+            # already computed FIFO prices → no recomputation needed
+            "buy_price": x["buy_price"].mean(),
+
+            "sell_price": x["sell_price"].mean(),
+
+            # correct PnL aggregation
+            "pnl": x["pnl"].sum()
+        })
+
+    grouped = (
+        df.groupby(
+            ["symbol", "entry_time", "exit_time"],
+            as_index=False
+        )
+        .apply(agg_block)
+        .reset_index(drop=True)
+    )
+
+    # ----------------------------
+    # Sort for readability
+    # ----------------------------
+    grouped = grouped.sort_values(["symbol", "entry_time"])
+
+    # ----------------------------
+    # Save output
+    # ----------------------------
+    grouped.to_excel(output_file, index=False)
+
+    print("✅ Clean FIFO trade blocks generated successfully")
+
+
+# ----------------------------
+# RUN
+# ----------------------------
+clean_fifo_blocks(
+    "fifo_full_matched.xlsx",
+    "final_clean_trades.xlsx"
+)

@@ -1,0 +1,72 @@
+import pandas as pd
+
+def clean_trade_data(tradedatasample, output_file):
+
+    df = pd.read_excel(tradedatasample, engine="openpyxl")
+
+    # Standardize column names
+    df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_")
+
+    # Convert numeric fields
+    df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce")
+    df["price"] = pd.to_numeric(df["price"], errors="coerce")
+
+    # Convert datetime safely
+    df["order_execution_time"] = pd.to_datetime(df["order_execution_time"], errors="coerce")
+
+    # Drop invalid rows
+    df = df.dropna(subset=["order_id", "quantity", "price", "order_execution_time"])
+
+    # 🔥 Split execution datetime into date + time
+    df["order_execution_date"] = df["order_execution_time"].dt.date
+    df["order_execution_time_only"] = df["order_execution_time"].dt.time
+
+    # Drop original combined column
+    df = df.drop(columns=["order_execution_time"])
+
+    # Group by Order ID
+    def aggregate(group):
+
+        total_qty = group["quantity"].sum()
+
+        weighted_price = (group["quantity"] * group["price"]).sum() / total_qty
+
+        return pd.Series({
+            "symbol": group["symbol"].iloc[0],
+            "trade_date": group["trade_date"].iloc[0],
+            "exchange": group["exchange"].iloc[0],
+            "trade_type": group["trade_type"].iloc[0],
+            "quantity": total_qty,
+            "price": weighted_price,
+            "order_id": group["order_id"].iloc[0],
+            "order_execution_date": group["order_execution_date"].iloc[0],
+            "order_execution_time": group["order_execution_time_only"].iloc[0]
+        })
+
+    cleaned = df.groupby("order_id", as_index=False).apply(aggregate)
+
+    # Sort by date then time
+    cleaned = cleaned.sort_values(["order_execution_date", "order_execution_time"])
+
+    # Final column order
+    cleaned = cleaned[
+        [
+            "symbol",
+            "trade_date",
+            "exchange",
+            "trade_type",
+            "quantity",
+            "price",
+            "order_id",
+            "order_execution_date",
+            "order_execution_time"
+        ]
+    ]
+
+    cleaned.to_excel(output_file, index=False, engine="openpyxl")
+
+    print("✅ Trade data cleaned and datetime split successfully!")
+
+
+# RUN
+clean_trade_data("tradedatasample.xlsx", "cleaned_trades.xlsx")

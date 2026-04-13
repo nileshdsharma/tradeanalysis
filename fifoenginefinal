@@ -1,0 +1,53 @@
+import pandas as pd
+
+def clean_fifo_blocks(fifo_full_matched, output_file):
+
+    df = pd.read_excel(fifo_full_matched, engine="openpyxl")
+
+    df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_")
+
+    # Clean numeric formatting issues
+    for col in ["qty", "quantity"]:
+        if col in df.columns:
+            df.rename(columns={col: "qty"}, inplace=True)
+
+    df["qty"] = pd.to_numeric(df["qty"], errors="coerce")
+    df["buy_price"] = pd.to_numeric(df["buy_price"], errors="coerce")
+    df["sell_price"] = pd.to_numeric(df["sell_price"], errors="coerce")
+
+    # Normalize datetime
+    df["entry_time"] = pd.to_datetime(df["entry_time"])
+    df["exit_time"] = pd.to_datetime(df["exit_time"])
+
+    # 🔥 BLOCK aggregation (this fixes your duplication issue)
+    grouped = df.groupby(
+    ["symbol", "entry_time", "exit_time"],
+    as_index=False
+    ).apply(lambda x: pd.Series({
+
+    "qty": x["qty"].sum(),
+
+    # 🔥 Weighted averages (correct method)
+    "buy_price": (x.loc[x["trade_type"] == "buy", "qty"] * 
+                  x.loc[x["trade_type"] == "buy", "price"]).sum()
+                  /
+                  x.loc[x["trade_type"] == "buy", "qty"].sum(),
+
+    "sell_price": (x.loc[x["trade_type"] == "sell", "qty"] * 
+                   x.loc[x["trade_type"] == "sell", "price"]).sum()
+                   /
+                   x.loc[x["trade_type"] == "sell", "qty"].sum(),
+
+    "pnl": x["pnl"].sum()
+
+})).reset_index()
+    # Sort
+    grouped = grouped.sort_values(["symbol", "entry_time"])
+
+    grouped.to_excel(output_file, index=False)
+
+    print("✅ Clean trade blocks created (no duplicates)")
+
+
+# RUN
+clean_fifo_blocks("fifo_full_matched.xlsx", "final_clean_trades.xlsx")

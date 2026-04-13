@@ -1,0 +1,102 @@
+import pandas as pd
+
+def build_trade_book(tradedatasample, output_file):
+
+    df = pd.read_excel(tradedatasample, engine="openpyxl")
+
+    # ----------------------------
+    # Normalize columns
+    # ----------------------------
+    df.columns = (
+        df.columns.str.strip().str.lower().str.replace(" ", "_")
+    )
+
+    # Standardize expected columns
+    df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce")
+    df["price"] = pd.to_numeric(df["price"], errors="coerce")
+    df["entry_time"] = pd.to_datetime(df["entry_time"])
+    df["trade_type"] = df["trade_type"].str.lower()
+
+    # ----------------------------
+    # STEP 1: ORDER ID CLEANING
+    # Merge broker-split executions
+    # ----------------------------
+    df = df.groupby(
+        ["symbol", "order_id", "trade_type", "entry_time"],
+        as_index=False
+    ).agg({
+        "quantity": "sum",
+        "price": "mean"
+    })
+
+    # Sort for FIFO processing
+    df = df.sort_values(["symbol", "entry_time"])
+
+    results = []
+
+    # ----------------------------
+    # STEP 2: FIFO ENGINE
+    # ----------------------------
+    for symbol, group in df.groupby("symbol"):
+
+        buy_buffer = []
+
+        for _, row in group.iterrows():
+
+            qty = row["quantity"]
+            price = row["price"]
+            ttype = row["trade_type"]
+            time = row["entry_time"]
+
+            # ---------------- BUY SIDE ----------------
+            if ttype == "buy":
+                buy_buffer.append([qty, price, time])
+
+            # ---------------- SELL SIDE ----------------
+            else:
+                sell_qty = qty
+                sell_price = price
+                sell_time = time
+
+                # FIFO matching
+                while sell_qty > 0 and buy_buffer:
+
+                    b_qty, b_price, b_time = buy_buffer[0]
+
+                    matched_qty = min(b_qty, sell_qty)
+
+                    results.append({
+                        "symbol": symbol,
+                        "entry_time": b_time,
+                        "exit_time": sell_time,
+                        "qty": matched_qty,
+                        "buy_price": b_price,
+                        "sell_price": sell_price,
+                        "pnl": (sell_price - b_price) * matched_qty
+                    })
+
+                    # update buffers
+                    buy_buffer[0][0] -= matched_qty
+                    sell_qty -= matched_qty
+
+                    if buy_buffer[0][0] == 0:
+                        buy_buffer.pop(0)
+
+    # ----------------------------
+    # FINAL OUTPUT
+    # ----------------------------
+    out = pd.DataFrame(results)
+    out = out.sort_values(["symbol", "entry_time"])
+
+    out.to_excel(output_file, index=False)
+
+    print("✅ Trade book generated successfully")
+
+
+# ----------------------------
+# RUN
+# ----------------------------
+build_trade_book(
+    "tradedatasample.xlsx",
+    "final_trade_book.xlsx"
+)

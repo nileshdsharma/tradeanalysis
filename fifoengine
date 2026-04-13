@@ -1,0 +1,85 @@
+import pandas as pd
+from collections import deque
+
+def fifo_match_both_sides(tradedatasample, output_file):
+
+    df = pd.read_excel(tradedatasample, engine="openpyxl")
+
+    # Clean columns
+    df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_")
+
+    df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce")
+    df["price"] = pd.to_numeric(df["price"], errors="coerce")
+    df["order_execution_time"] = pd.to_datetime(df["order_execution_time"], errors="coerce")
+    df["order_id"] = df["order_id"].astype(str)
+
+    df = df.dropna(subset=["symbol", "quantity", "price", "order_execution_time"])
+
+    df = df.sort_values(["symbol", "order_execution_time"])
+
+    results = []
+
+    # FIFO inventory per symbol
+    inventory = {}
+
+    for _, row in df.iterrows():
+
+        symbol = row["symbol"]
+
+        if symbol not in inventory:
+            inventory[symbol] = deque()
+
+        qty = row["quantity"]
+        price = row["price"]
+        side = row["trade_type"]
+        time = row["order_execution_time"]
+
+        if side == "buy":
+            inventory[symbol].append({
+                "qty": qty,
+                "price": price,
+                "time": time
+            })
+
+        else:  # SELL side
+            sell_qty = qty
+            sell_price = price
+            sell_time = time
+
+            while sell_qty > 0 and inventory[symbol]:
+
+                buy = inventory[symbol][0]
+
+                match_qty = min(buy["qty"], sell_qty)
+
+                pnl = (sell_price - buy["price"]) * match_qty
+
+                results.append({
+                    "symbol": symbol,
+                    "entry_time": buy["time"],
+                    "exit_time": sell_time,
+                    "qty": match_qty,
+                    "buy_price": buy["price"],
+                    "sell_price": sell_price,
+                    "pnl": pnl
+                })
+
+                # reduce quantities
+                buy["qty"] -= match_qty
+                sell_qty -= match_qty
+
+                # remove exhausted buy
+                if buy["qty"] == 0:
+                    inventory[symbol].popleft()
+
+    result_df = pd.DataFrame(results)
+
+    result_df = result_df.sort_values(["symbol", "entry_time"])
+
+    result_df.to_excel(output_file, index=False, engine="openpyxl")
+
+    print("✅ Full FIFO (BUY + SELL partial matching) completed")
+
+
+# RUN
+fifo_match_both_sides("tradedatasample.xlsx", "fifo_full_matched.xlsx")

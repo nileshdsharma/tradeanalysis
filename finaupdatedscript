@@ -1,0 +1,91 @@
+import pandas as pd
+
+def build_trade_book(input_file, output_file):
+    df = pd.read_excel(input_file)
+
+    # Clean column names
+    df.columns = df.columns.str.strip().str.lower()
+
+    # Create datetime
+    df["datetime"] = pd.to_datetime(
+        df["order_execution_date"].astype(str) + " " + df["order_execution_time"].astype(str)
+    )
+
+    # Sort properly
+    df = df.sort_values(by=["symbol", "datetime"]).reset_index(drop=True)
+
+    all_trades = []
+
+    for symbol, group in df.groupby("symbol"):
+        position = 0
+
+        buy_qty = buy_value = 0
+        sell_qty = sell_value = 0
+
+        entry_time = None
+        exit_time = None
+        exchange = None
+
+        for _, row in group.iterrows():
+            qty = row["quantity"]
+            price = row["price"]
+
+            if row["trade_type"].lower() == "buy":
+                if position == 0:
+                    entry_time = row["datetime"]
+                    exchange = row["exchange"]   # capture exchange
+
+                position += qty
+                buy_qty += qty
+                buy_value += qty * price
+
+            else:  # SELL
+                position -= qty
+                sell_qty += qty
+                sell_value += qty * price
+                exit_time = row["datetime"]
+
+            # ✅ TRADE CLOSED
+            if position == 0 and buy_qty > 0:
+                trade_date = entry_time.date()
+
+                trade = {
+                    "symbol": symbol,
+                    "trade_date": trade_date,
+                    "exchange": exchange,
+                    "entry_time": entry_time.time(),
+                    "exit_time": exit_time.time(),
+                    "qty": buy_qty,
+                    "buy_price": buy_value / buy_qty,
+                    "sell_price": sell_value / sell_qty,
+                }
+
+                trade["pnl"] = (trade["sell_price"] - trade["buy_price"]) * trade["qty"]
+
+                all_trades.append(trade)
+
+                # Reset
+                buy_qty = buy_value = 0
+                sell_qty = sell_value = 0
+                entry_time = exit_time = None
+                exchange = None
+
+        if position != 0:
+            print(f"⚠️ Position mismatch for {symbol}")
+
+    final_df = pd.DataFrame(all_trades)
+
+    # Sort by date + time (perfect chronological order)
+    final_df = final_df.sort_values(by=["trade_date", "entry_time"])
+
+    final_df.to_excel(output_file, index=False)
+
+    print("✅ Tradebook generated successfully!")
+    print("Total PnL:", final_df["pnl"].sum())
+
+
+# RUN
+build_trade_book(
+    input_file="tradedata.xlsx",
+    output_file="final_tradebook.xlsx"
+)
